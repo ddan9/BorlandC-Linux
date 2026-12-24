@@ -1,0 +1,79 @@
+name: Test Borland C++ Installation
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 7 * * 0'
+
+jobs:
+  test-install:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04 LTS (Zorin OS 17 base)
+            image: ubuntu:22.04
+          - name: Ubuntu 24.04 LTS (Zorin OS 18 base)
+            image: ubuntu:24.04
+          - name: Ubuntu 26.04 LTS
+            image: ubuntu:26.04
+          - name: Astra Linux 1.8 (Debian 12)
+            image: debian:bookworm
+          - name: Astra Linux 1.7 (Debian 10)
+            image: debian:buster
+          - name: Fedora Latest
+            image: fedora:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test install.sh and --uninstall in ${{ matrix.name }}
+        run: |
+          chmod +x install.sh
+          docker run --rm \
+            -v "${{ github.workspace }}:/work:ro" \
+            -w /work \
+            "${{ matrix.image }}" \
+            bash -euo pipefail -c '
+              if grep -qiE "VERSION_CODENAME=buster|buster/sid" /etc/os-release 2>/dev/null; then
+                sed -i "s|http://deb.debian.org/debian|http://archive.debian.org/debian|g" /etc/apt/sources.list
+                sed -i "s|http://security.debian.org/debian-security|http://archive.debian.org/debian-security|g" /etc/apt/sources.list
+                echo "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/99no-check-valid-until
+              fi
+
+              echo "=== 1. Установка Borland C++ ==="
+              bash /work/install.sh
+
+              echo "=== 2. Проверка DOSBox и файлов ==="
+              command -v dosbox
+              dosbox -version || true
+              test -d /opt/borlandc/BORLANDC
+              test -f /opt/borlandc/BorlandC.bat
+              test -x /usr/bin/borlandc
+              test -f /usr/share/applications/borlandc.desktop
+              test -f /usr/share/icons/hicolor/scalable/apps/borlandc.svg
+
+              echo "=== 3. Проверка первого развёртывания ~/BorlandC ==="
+              mkdir -p /tmp/test_home
+              HOME=/tmp/test_home bash -c "
+                USER_DIR=\"\$HOME/BorlandC\"
+                mkdir -p \"\$USER_DIR\"
+                cp -a /opt/borlandc/. \"\$USER_DIR/\"
+                chmod -R u+rwX \"\$USER_DIR\"
+                test -d \"\$USER_DIR/BORLANDC\"
+                test -w \"\$USER_DIR/Program\"
+              "
+
+              echo "=== 4. Проверка удаления (--purge) ==="
+              HOME=/tmp/test_home bash /work/install.sh --purge
+              test ! -e /opt/borlandc
+              test ! -e /usr/bin/borlandc
+              test ! -e /usr/share/applications/borlandc.desktop
+              test ! -e /tmp/test_home/BorlandC
+              echo "ALL CHECKS PASSED"
+            '
